@@ -64,6 +64,25 @@ class WriteOperation(enum.Enum):
     delete = 3
 
 
+def as_write_operation(operation):
+    """
+    Normalize a write operation to this module's WriteOperation.
+
+    Accepts a WriteOperation, another enum with the same member names (such as
+    the WriteOperation of the TeraFlowSDN P4 driver), or a name string
+    ("insert", "update", "delete").
+
+    :raises BFRTException: if the operation is not recognized
+    """
+    if isinstance(operation, WriteOperation):
+        return operation
+    name = getattr(operation, "name", operation)
+    try:
+        return WriteOperation[str(name).lower()]
+    except KeyError:
+        raise BFRTException(f"Invalid write operation: {operation!r}") from None
+
+
 def find_p4_artifacts(p4_path, p4_name, profile="pipe"):
     """
     Locate the compiler outputs of a program laid out as::
@@ -381,7 +400,8 @@ class BFRTManager:
     # JSON operations
     ############################################################################
 
-    def table_entry_operation_from_json(self, json_resource, operation: WriteOperation):
+    def table_entry_operation_from_json(self, json_resource, operation: WriteOperation,
+                                        upsert=False):
         """
         Apply a write operation to one or more JSON table entries.
 
@@ -390,8 +410,13 @@ class BFRTManager:
 
         :param json_resource: entry dict, list of entries, or JSON string
         :param operation: WriteOperation.insert / update / delete
+        :param upsert: if True, insert and update both insert the entry or
+            modify it if it already exists (like the P4Runtime manager of
+            TeraFlowSDN); if False (default), inserting an existing entry or
+            updating a missing one is an error
         :return: number of entries successfully applied
         """
+        operation = as_write_operation(operation)
         json_obj = json.loads(json_resource) if isinstance(json_resource, str) else json_resource
         entries = json_obj if isinstance(json_obj, list) else [json_obj]
 
@@ -414,7 +439,10 @@ class BFRTManager:
                 if ent.get("action-annotations"):
                     self.set_action_annotations(table, action_name, ent["action-annotations"])
 
-                if operation is WriteOperation.insert:
+                if upsert and operation in (WriteOperation.insert, WriteOperation.update):
+                    self.insert_or_modify_table_entry(table, match_map, action_name,
+                                                      action_params)
+                elif operation is WriteOperation.insert:
                     self.insert_table_entry(table, match_map, action_name, action_params)
                 elif operation is WriteOperation.update:
                     self.modify_table_entry(table, match_map, action_name, action_params)
@@ -472,16 +500,21 @@ class BFRTManager:
         """Delete the entries of a resource."""
         return self.apply_operation(resource_key, resource_value, WriteOperation.delete)
 
-    def apply_operation(self, resource_key, resource_value, operation: WriteOperation):
+    def apply_operation(self, resource_key, resource_value, operation: WriteOperation,
+                        upsert=True):
         """
         Apply a write operation to a resource.
+
+        Like the P4Runtime manager of TeraFlowSDN, insert and update both insert
+        the entry or modify it if it already exists (upsert=True by default).
 
         :return: True on success
         :raises BFRTException: on invalid key or if any entry fails
         """
+        operation = as_write_operation(operation)
         if KEY_TABLE not in resource_key:
-            raise BFRTException(f"{operation} on invalid key {resource_key}")
-        self.table_entry_operation_from_json(resource_value, operation)
+            raise BFRTException(f"{operation.name} on invalid key {resource_key}")
+        self.table_entry_operation_from_json(resource_value, operation, upsert=upsert)
         return True
 
     ############################################################################

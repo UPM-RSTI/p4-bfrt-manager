@@ -185,3 +185,66 @@ def test_annotations_from_json_new_session(client):
     assert isinstance(plain["match-fields"]["hdr.ipv4.dst_addr"]["value"], int)
     assert writer.set_annotations_from_json([ROUTE, PORT0]) == 1
     assert writer.get_table_entries(LPM) == [ROUTE]
+
+
+# --- WriteOperation from other modules (e.g. the TeraFlowSDN P4 driver) ---
+
+import enum as _enum
+
+from bfrt_manager.manager import as_write_operation
+
+
+class _ForeignWriteOperation(_enum.Enum):
+    insert = 1
+    update = 2
+    delete = 3
+
+
+def test_as_write_operation_accepts_foreign_enums_and_names():
+    assert as_write_operation(_ForeignWriteOperation.insert) is WriteOperation.insert
+    assert as_write_operation(_ForeignWriteOperation.update) is WriteOperation.update
+    assert as_write_operation("delete") is WriteOperation.delete
+    assert as_write_operation(WriteOperation.insert) is WriteOperation.insert
+
+
+def test_as_write_operation_rejects_unknown():
+    with pytest.raises(BFRTException):
+        as_write_operation("upsert")
+
+
+def test_table_entry_operation_with_foreign_enum(manager):
+    """A foreign enum (TeraFlowSDN driver) must really write, not be a silent no-op."""
+    assert manager.table_entry_operation_from_json(ROUTE, _ForeignWriteOperation.insert) == 1
+    assert len(manager.get_table_entries(LPM)) == 1
+    manager.apply_operation("table", ROUTE, _ForeignWriteOperation.delete)
+    assert manager.get_table_entries(LPM) == []
+
+
+# --- Upsert: TeraFlowSDN driver semantics (insert of an existing entry modifies it) ---
+
+ROUTE_PORT_1 = dict(ROUTE, **{"action-params": {"port": 1, "dst_mac": "00:10:94:00:00:01"}})
+
+
+def test_insert_existing_entry_is_an_error_by_default(manager):
+    manager.table_entry_operation_from_json(ROUTE, WriteOperation.insert)
+    with pytest.raises(BFRTException):
+        manager.table_entry_operation_from_json(ROUTE_PORT_1, WriteOperation.insert)
+
+
+def test_apply_operation_insert_existing_entry_modifies_it(manager):
+    manager.apply_operation("table", ROUTE, WriteOperation.insert)
+    manager.apply_operation("table", ROUTE_PORT_1, WriteOperation.insert)
+    entries = manager.get_table_entries(LPM)
+    assert len(entries) == 1
+    assert entries[0]["action-params"]["port"] == 1
+
+
+def test_apply_operation_update_missing_entry_inserts_it(manager):
+    manager.apply_operation("table", ROUTE, WriteOperation.update)
+    assert len(manager.get_table_entries(LPM)) == 1
+
+
+def test_apply_operation_strict_when_requested(manager):
+    manager.apply_operation("table", ROUTE, WriteOperation.insert, upsert=False)
+    with pytest.raises(BFRTException):
+        manager.apply_operation("table", ROUTE_PORT_1, WriteOperation.insert, upsert=False)

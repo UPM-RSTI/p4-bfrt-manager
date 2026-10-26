@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.3
+
+### Fixed
+- Write operations given as another `WriteOperation` enum with the same member
+  names, such as the one of the TeraFlowSDN P4 driver, were not recognized and
+  were counted as applied without writing anything. They are now converted by
+  name (`as_write_operation()`), and unknown operations raise `BFRTException`.
+
+### Changed
+- `apply_operation()`, the TeraFlowSDN driver compatible API, now behaves like
+  the P4Runtime manager of the driver: insert and update both insert the entry
+  or modify it if it already exists (`upsert=True` by default).
+  `table_entry_operation_from_json()` keeps the strict behavior by default and
+  accepts `upsert=True`.
+
 ## 0.1.2
 
 ### Added
