@@ -248,3 +248,15 @@ def test_apply_operation_strict_when_requested(manager):
     manager.apply_operation("table", ROUTE, WriteOperation.insert, upsert=False)
     with pytest.raises(BFRTException):
         manager.apply_operation("table", ROUTE_PORT_1, WriteOperation.insert, upsert=False)
+
+
+def test_upsert_without_add_or_mod_support(manager):
+    """Tables such as $pre.node/$pre.mgid reject AddOrMod (UNIMPLEMENTED)."""
+    def unsupported(*_args, **_kwargs):
+        raise RuntimeError("UNIMPLEMENTED, 'Table AddOrMod failed Operation not supported'")
+    manager._resolve_table(LPM).entry_add_or_mod = unsupported  # pylint: disable=protected-access
+    manager.apply_operation("table", ROUTE, WriteOperation.insert)
+    manager.apply_operation("table", ROUTE_PORT_1, WriteOperation.insert)
+    entries = manager.get_table_entries(LPM)
+    assert len(entries) == 1
+    assert entries[0]["action-params"]["port"] == 1

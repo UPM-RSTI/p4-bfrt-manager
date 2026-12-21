@@ -495,9 +495,18 @@ class BFRTRuntimeClient:
         self._write("modify", table.entry_mod, table, key_dict, action_name, param_dict)
 
     def bfrt_add_or_mod_table_entry(self, table, key_dict, action_name, param_dict):
-        """Insert an entry, or modify it if it already exists."""
-        self._write("add/modify", table.entry_add_or_mod, table, key_dict,
-                    action_name, param_dict)
+        """Insert an entry, or modify it if it already exists.
+
+        Uses add + mod instead of AddOrMod, which some fixed-function
+        tables (e.g. $pre.node, $pre.mgid) do not implement.
+        """
+        try:
+            self._write("add", table.entry_add, table, key_dict, action_name, param_dict)
+        except BFRTException as e:
+            msg = str(e)
+            if "ALREADY_EXISTS" not in msg and "already exists" not in msg.lower():
+                raise
+            self._write("modify", table.entry_mod, table, key_dict, action_name, param_dict)
 
     def bfrt_del_table_entry(self, table, key_dict):
         """Delete one entry."""
